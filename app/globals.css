@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@layer base {
+  :root {
+    --bfit-bg: #070b14;
+    --bfit-surface: #0e1626;
+    --bfit-surface-elevated: #142036;
+    --bfit-border: rgba(148, 163, 184, 0.14);
+    --bfit-accent: #38bdf8;
+    --bfit-accent-strong: #0ea5e9;
+    --bfit-text: #f1f5f9;
+    --bfit-muted: #94a3b8;
+
+    /* Per-section customizable theme variables (overridden live from Admin Theme Editor) */
+    --sec-hero-bg: #070b14;
+    --sec-availability-bg: #09101d;
+    --sec-booking-bg: #0b1322;
+    --sec-magazine-bg: #070b14;
+    --sec-about-bg: #0a111f;
+    --sec-feedback-bg: #080e1a;
+    --sec-footer-bg: #05080f;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bfit-bg);
+    color: var(--bfit-text);
+  }
+
+  body {
+    background-color: var(--bfit-bg);
+    color: var(--bfit-text);
+    overflow-x: hidden;
+    font-feature-settings: "tnum" on, "lnum" on;
+  }
+
+  ::selection {
+    background-color: rgba(56, 189, 248, 0.3);
+    color: #ffffff;
+  }
+}
+
+/* 3D Perspective & Hover Depth Utilities */
+.perspective-stage {
+  perspective: 1400px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+}
+
+/* Mobile-first: flat, readable, zero horizontal clipping */
+.club-iso-stage {
+  transform: none;
+  transform-style: flat;
+}
+
+.club-iso-node {
+  transform: none;
+}
+
+/* Signature bfit club diagonal diamond LED ceiling lattice texture */
+.bfit-diamond-pattern {
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(56, 189, 248, 0.08) 0px,
+      rgba(56, 189, 248, 0.08) 1px,
+      transparent 1px,
+      transparent 28px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(56, 189, 248, 0.08) 0px,
+      rgba(56, 189, 248, 0.08) 1px,
+      transparent 1px,
+      transparent 28px
+    );
+}
+
+/* Sleek horizontal LED strip accent inspired by club booth dividers */
+.bfit-led-divider {
+  position: relative;
+}
+
+.bfit-led-divider::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  left: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(239, 68, 68, 0.32) 22%,
+    var(--bfit-accent, #38bdf8) 50%,
+    rgba(147, 51, 234, 0.32) 78%,
+    transparent 100%
+  );
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+/* Subtle vertical pillar LED accent strip */
+.bfit-pillar-strip {
+  background: linear-gradient(
+    180deg,
+    rgba(6, 182, 212, 0.75) 0%,
+    var(--bfit-accent, #38bdf8) 50%,
+    rgba(147, 51, 234, 0.7) 100%
+  );
+}
+
+/* Desktop only: subtle non-clipping isometric elevation */
+@media (min-width: 1024px) {
+  .club-iso-stage-3d {
+    transform-style: preserve-3d;
+    transform: rotateX(var(--iso-rx, 15deg)) rotateZ(var(--iso-rz, -2.5deg)) scale(0.97);
+  }
+
+  .club-iso-node-3d {
+    transform: translateZ(10px);
+  }
+
+  .club-iso-node-3d:hover {
+    transform: translateZ(18px) translateY(-4px);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for dark console theme */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070b14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tilt-card-inner,
+  .club-iso-stage,
+  .club-iso-stage-3d,
+  .club-iso-node,
+  .club-iso-node-3d {
+    transform: none !important;
+    transition: none !important;
+  }
+}

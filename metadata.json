@@ -1,0 +1,6 @@
+{
+  "name": "bfit club",
+  "description": "سامانه مدرن نمایش زنده ظرفیت، رزرو سانس‌های PC و PS5 و اتاق VIP، مجله گیمینگ و پنل مدیریت پیشرفته گیم‌نت bfit club",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
