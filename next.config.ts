@@ -1,4 +1,6 @@
-import type {NextConfig} from 'next';
+import type { NextConfig } from 'next';
+
+const isStaticExport = process.env.STATIC_EXPORT === '1';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -8,33 +10,38 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
-  // Allow access to remote image placeholder.
   images: {
+    ...(isStaticExport ? { unoptimized: true } : {}),
     remotePatterns: [
       {
         protocol: 'https',
         hostname: 'picsum.photos',
         port: '',
-        pathname: '/**', // This allows any path under the hostname
+        pathname: '/**',
       },
     ],
   },
-  output: 'standalone',
+  output: isStaticExport ? 'export' : 'standalone',
+  ...(isStaticExport ? { trailingSlash: true } : {}),
   poweredByHeader: false,
   transpilePackages: ['motion'],
-  async headers() {
-    return [
-      {
-        source: '/(.*)',
-        headers: [
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
-        ],
-      },
-    ];
-  },
-  webpack: (config, {dev}) => {
+  ...(!isStaticExport
+    ? {
+        async headers() {
+          return [
+            {
+              source: '/(.*)',
+              headers: [
+                { key: 'X-Content-Type-Options', value: 'nosniff' },
+                { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+                { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+              ],
+            },
+          ];
+        },
+      }
+    : {}),
+  webpack: (config, { dev }) => {
     // Allow disabling HMR file watching via DISABLE_HMR env var during automated deployments.
     if (dev && process.env.DISABLE_HMR === 'true') {
       config.watchOptions = {
