@@ -91,6 +91,8 @@ interface AdminOverviewData {
   notificationLogs: NotificationLog[];
   mysqlStatus: MysqlStatusSummary;
   envStatus: {
+    sms?: boolean;
+    smsFallback?: boolean;
     kavenegar: boolean;
     smtp: boolean;
     zarinpal: boolean;

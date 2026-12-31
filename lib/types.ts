@@ -72,6 +72,33 @@ export interface Effects3DSettings {
   magazineCards3D: boolean;
 }
 
+export type SmsProviderId = 'kavenegar' | 'melipayamak' | 'smsir' | 'farazsms' | 'custom';
+
+export interface SmsProvidersConfig {
+  kavenegar?: {
+    apiKey?: string;
+    sender?: string;
+  };
+  melipayamak?: {
+    username?: string;
+    password?: string;
+    sender?: string;
+  };
+  smsir?: {
+    apiKey?: string;
+    lineNumber?: string;
+  };
+  farazsms?: {
+    apiKey?: string;
+    sender?: string;
+  };
+  custom?: {
+    endpoint?: string;
+    apiKey?: string;
+    sender?: string;
+  };
+}
+
 export interface GameMasterSettings {
   name: string;
   phone: string;
@@ -79,9 +106,12 @@ export interface GameMasterSettings {
   smsEnabled: boolean;
   emailEnabled: boolean;
   smsSender: string;
-  // Server-side SMS (Kavenegar) & Email (SMTP) connection settings
-  // Secrets (kavenegarApiKey, smtpPass) are write-only and never exposed in GET responses.
+  smsProvider?: SmsProviderId;
+  smsFallbackProvider?: SmsProviderId | '';
+  // Server-side multi-panel SMS & Email (SMTP) connection settings.
+  // All secrets (API keys and passwords) are write-only and never exposed in GET responses.
   kavenegarApiKey?: string;
+  smsProviders?: SmsProvidersConfig;
   smtpHost?: string;
   smtpPort?: number;
   smtpUser?: string;
@@ -168,7 +198,7 @@ export interface NotificationLog {
   subject: string;
   body: string;
   status: 'sent' | 'simulated' | 'failed';
-  provider: 'kavenegar' | 'smtp';
+  provider: SmsProviderId | 'smtp';
   detail: string;
   createdAt: string;
 }

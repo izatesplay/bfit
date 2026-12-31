@@ -29,11 +29,13 @@ import type {
   NotificationLog,
   PaymentGatewaySettings,
   PublicUser,
+  SmsProviderId,
   ThemeSettings,
 } from '@/lib/types';
 import {
   FEEDBACK_STATUS_LABELS,
   FEEDBACK_TYPE_LABELS,
+  SMS_PROVIDER_LABELS,
   formatJalaliDateTime,
   formatToman,
   toPersianDigits,
@@ -54,6 +56,16 @@ export type AdminTabKey =
   | 'clubinfo'
   | 'mysql';
 
+export interface AdminSmsProviderStatus {
+  configured: boolean;
+  source: 'panel' | 'env' | 'none';
+  secretPreview: string;
+  sender?: string;
+  username?: string;
+  lineNumber?: string;
+  endpoint?: string;
+}
+
 export interface AdminGameMasterInfo {
   name: string;
   phone: string;
@@ -61,6 +73,15 @@ export interface AdminGameMasterInfo {
   smsEnabled: boolean;
   emailEnabled: boolean;
   smsSender: string;
+  smsProvider: SmsProviderId;
+  smsFallbackProvider: SmsProviderId | '';
+  smsProviders: {
+    kavenegar: AdminSmsProviderStatus;
+    melipayamak: AdminSmsProviderStatus;
+    smsir: AdminSmsProviderStatus;
+    farazsms: AdminSmsProviderStatus;
+    custom: AdminSmsProviderStatus;
+  };
   kavenegarKeyConfigured: boolean;
   kavenegarKeyPreview: string;
   kavenegarSource: 'panel' | 'env' | 'none';
@@ -246,6 +267,18 @@ export function ThemeEditorTab({
   );
 }
 
+const SMS_PROVIDERS_LIST: {
+  id: SmsProviderId;
+  label: string;
+  hint: string;
+}[] = [
+  { id: 'kavenegar', label: 'کاوه‌نگار', hint: 'وب‌سرویس رسمی Kavenegar با کلید API' },
+  { id: 'melipayamak', label: 'ملی‌پیامک', hint: 'اتصال با نام کاربری، رمز عبور و سرشماره' },
+  { id: 'smsir', label: 'SMS.ir', hint: 'وب‌سرویس نسخه ۱ با x-api-key و شماره خط' },
+  { id: 'farazsms', label: 'فراز اس‌ام‌اس / IPPanel', hint: 'اتصال با کلید API و سرشماره ارسال' },
+  { id: 'custom', label: 'وب‌سرویس سفارشی', hint: 'ارسال JSON به آدرس HTTPS دلخواه شما' },
+];
+
 export function GameMasterTab({
   gameMaster,
   logs,
@@ -255,23 +288,49 @@ export function GameMasterTab({
 }: CommonProps & {
   gameMaster: AdminGameMasterInfo;
   logs: NotificationLog[];
-  envStatus: { kavenegar: boolean; smtp: boolean };
+  envStatus: { sms?: boolean; smsFallback?: boolean; kavenegar: boolean; smtp: boolean };
 }) {
   const [name, setName] = useState(gameMaster.name);
   const [phone, setPhone] = useState(gameMaster.phone);
   const [email, setEmail] = useState(gameMaster.email);
-  const [smsSender, setSmsSender] = useState(gameMaster.smsSender);
   const [smsEnabled, setSmsEnabled] = useState(gameMaster.smsEnabled);
   const [emailEnabled, setEmailEnabled] = useState(gameMaster.emailEnabled);
 
+  const [smsProvider, setSmsProvider] = useState<SmsProviderId>(gameMaster.smsProvider || 'kavenegar');
+  const [smsFallbackProvider, setSmsFallbackProvider] = useState<SmsProviderId | ''>(
+    gameMaster.smsFallbackProvider || ''
+  );
+  const [editingProvider, setEditingProvider] = useState<SmsProviderId>(
+    gameMaster.smsProvider || 'kavenegar'
+  );
+
+  // Per-provider non-secret fields
+  const [kvSender, setKvSender] = useState(gameMaster.smsProviders?.kavenegar?.sender || gameMaster.smsSender || '');
+  const [mpUsername, setMpUsername] = useState(gameMaster.smsProviders?.melipayamak?.username || '');
+  const [mpSender, setMpSender] = useState(gameMaster.smsProviders?.melipayamak?.sender || '');
+  const [irLineNumber, setIrLineNumber] = useState(gameMaster.smsProviders?.smsir?.lineNumber || '');
+  const [fzSender, setFzSender] = useState(gameMaster.smsProviders?.farazsms?.sender || '');
+  const [csEndpoint, setCsEndpoint] = useState(gameMaster.smsProviders?.custom?.endpoint || '');
+  const [csSender, setCsSender] = useState(gameMaster.smsProviders?.custom?.sender || '');
+
   // Write-only secret inputs (blank keeps currently stored server value)
-  const [kavenegarApiKey, setKavenegarApiKey] = useState('');
+  const [kvApiKey, setKvApiKey] = useState('');
+  const [mpPassword, setMpPassword] = useState('');
+  const [irApiKey, setIrApiKey] = useState('');
+  const [fzApiKey, setFzApiKey] = useState('');
+  const [csApiKey, setCsApiKey] = useState('');
+
+  // SMTP fields
   const [smtpHost, setSmtpHost] = useState(gameMaster.smtpHost || '');
   const [smtpPort, setSmtpPort] = useState(gameMaster.smtpPort || 587);
   const [smtpUser, setSmtpUser] = useState(gameMaster.smtpUser || '');
   const [smtpFrom, setSmtpFrom] = useState(gameMaster.smtpFrom || '');
   const [smtpSecure, setSmtpSecure] = useState(Boolean(gameMaster.smtpSecure));
   const [smtpPass, setSmtpPass] = useState('');
+
+  const activeStatus = gameMaster.smsProviders?.[smsProvider];
+  const isSmsActiveReady = Boolean(envStatus.sms ?? activeStatus?.configured);
+  const editingStatus = gameMaster.smsProviders?.[editingProvider];
 
   const handleSave = async () => {
     const ok = await onAction(
@@ -280,10 +339,17 @@ export function GameMasterTab({
         name,
         phone,
         email,
-        smsSender,
         smsEnabled,
         emailEnabled,
-        kavenegarApiKey,
+        smsProvider,
+        smsFallbackProvider: smsFallbackProvider === smsProvider ? '' : smsFallbackProvider,
+        smsProviders: {
+          kavenegar: { apiKey: kvApiKey, sender: kvSender },
+          melipayamak: { username: mpUsername, password: mpPassword, sender: mpSender },
+          smsir: { apiKey: irApiKey, lineNumber: irLineNumber },
+          farazsms: { apiKey: fzApiKey, sender: fzSender },
+          custom: { endpoint: csEndpoint, apiKey: csApiKey, sender: csSender },
+        },
         smtpHost,
         smtpPort: Number(smtpPort),
         smtpUser,
@@ -291,10 +357,14 @@ export function GameMasterTab({
         smtpSecure,
         smtpPass,
       },
-      'تنظیمات گیم‌مستر و اتصال پیامک/ایمیل ذخیره شد.'
+      'تنظیمات گیم‌مستر و پنل‌های پیامک/ایمیل ذخیره شد.'
     );
     if (ok) {
-      setKavenegarApiKey('');
+      setKvApiKey('');
+      setMpPassword('');
+      setIrApiKey('');
+      setFzApiKey('');
+      setCsApiKey('');
       setSmtpPass('');
     }
   };
@@ -305,10 +375,10 @@ export function GameMasterTab({
         <div>
           <h3 className="flex items-center gap-2 text-lg font-semibold text-white">
             <Send className="h-5 w-5 text-sky-400" />
-            اتصال و تنظیمات پیامک و ایمیل گیم‌مستر
+            اتصال چندپنلی پیامک و ایمیل گیم‌مستر
           </h3>
           <p className="mt-1 text-xs text-slate-400">
-            با ثبت هر رزرو، پیامک (کاوه‌نگار) و ایمیل (SMTP) به‌صورت کاملاً خودکار و در پس‌زمینه برای گیم‌مستر ارسال می‌شوند.
+            می‌توانید چند پنل پیامکی (کاوه‌نگار، ملی‌پیامک، SMS.ir، فراز اس‌ام‌اس یا وب‌سرویس سفارشی) را متصل کنید و پنل اصلی و پشتیبان را انتخاب نمایید.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -336,28 +406,34 @@ export function GameMasterTab({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div
           className={`flex items-start gap-3 rounded-xl border p-4 text-xs ${
-            envStatus.kavenegar
+            isSmsActiveReady
               ? 'border-emerald-500/35 bg-emerald-950/20 text-emerald-100'
               : 'border-amber-500/35 bg-amber-950/20 text-amber-100'
           }`}
         >
-          {envStatus.kavenegar ? (
+          {isSmsActiveReady ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
           ) : (
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
           )}
           <div>
             <div className="font-semibold">
-              {envStatus.kavenegar
-                ? 'پیامک کاوه‌نگار متصل و آماده ارسال خودکار است'
-                : 'پیامک کاوه‌نگار هنوز متصل نشده است'}
+              {isSmsActiveReady
+                ? `پنل اصلی پیامک (${SMS_PROVIDER_LABELS[smsProvider]}) متصل و آماده است`
+                : `پنل اصلی پیامک (${SMS_PROVIDER_LABELS[smsProvider]}) هنوز کامل نشده است`}
             </div>
             <div className="mt-1 opacity-85">
-              {envStatus.kavenegar
-                ? `منبع اتصال: ${
-                    gameMaster.kavenegarSource === 'panel' ? 'تنظیمات پنل مدیریت' : 'متغیرهای سرور'
-                  } (${gameMaster.kavenegarKeyPreview})`
-                : 'برای فعال‌سازی ارسال واقعی، کلید API کاوه‌نگار را در بخش پایین وارد و ذخیره کنید.'}
+              {isSmsActiveReady
+                ? `منبع: ${
+                    activeStatus?.source === 'panel' ? 'پنل مدیریت' : 'متغیرهای سرور'
+                  }${
+                    activeStatus?.secretPreview ? ` (${activeStatus.secretPreview})` : ''
+                  }${
+                    smsFallbackProvider
+                      ? ` · پشتیبان: ${SMS_PROVIDER_LABELS[smsFallbackProvider]}`
+                      : ''
+                  }`
+                : 'اطلاعات اتصال پنل انتخاب‌شده را در بخش پایین وارد و ذخیره کنید.'}
             </div>
           </div>
         </div>
@@ -447,65 +523,339 @@ export function GameMasterTab({
         </div>
       </div>
 
-      {/* Kavenegar SMS Connection Settings */}
-      <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/40 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Multi-Panel SMS Connection Settings */}
+      <div className="space-y-5 rounded-xl border border-slate-800 bg-slate-950/40 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-sm font-semibold text-white">تنظیمات اتصال پیامک (کاوه‌نگار)</div>
+            <div className="text-sm font-semibold text-white">انتخاب و اتصال پنل‌های پیامکی</div>
             <p className="mt-0.5 text-xs text-slate-400">
-              کلید API را از پنل کاوه‌نگار کپی کنید. برای امنیت بیشتر، کلید ذخیره‌شده دوباره نمایش داده نمی‌شود.
+              پنل اصلی و در صورت نیاز یک پنل پشتیبان تعیین کنید؛ اگر ارسال از پنل اصلی ناموفق باشد، سیستم به‌صورت خودکار از پنل پشتیبان استفاده می‌کند.
             </p>
           </div>
-          {gameMaster.kavenegarKeyConfigured && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                onAction(
-                  { action: 'update_gamemaster', clearKavenegarKey: true },
-                  'کلید API کاوه‌نگار پاک شد.'
-                )
-              }
-              className="rounded-lg border border-rose-500/30 px-3 py-1.5 text-[11px] text-rose-300 hover:bg-rose-950/30"
-            >
-              حذف کلید ذخیره‌شده
-            </button>
-          )}
         </div>
 
+        {/* Primary & Fallback Selectors */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs text-slate-300">
-              کلید API کاوه‌نگار{' '}
-              {gameMaster.kavenegarKeyConfigured && (
-                <span className="text-emerald-300">({gameMaster.kavenegarKeyPreview})</span>
-              )}
-            </label>
-            <input
-              type="password"
-              dir="ltr"
-              autoComplete="new-password"
-              value={kavenegarApiKey}
-              onChange={(e) => setKavenegarApiKey(e.target.value)}
-              placeholder={
-                gameMaster.kavenegarKeyConfigured
-                  ? 'برای تغییر، کلید جدید را وارد کنید'
-                  : 'کلید API دریافت‌شده از کاوه‌نگار'
-              }
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
-            />
+            <label className="mb-1 block text-xs text-slate-300">پنل پیامکی اصلی</label>
+            <select
+              value={smsProvider}
+              onChange={(e) => {
+                const next = e.target.value as SmsProviderId;
+                setSmsProvider(next);
+                setEditingProvider(next);
+                if (smsFallbackProvider === next) setSmsFallbackProvider('');
+              }}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+            >
+              {SMS_PROVIDERS_LIST.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label} {gameMaster.smsProviders?.[p.id]?.configured ? '(متصل)' : '(تنظیم‌نشده)'}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-300">سرشماره ارسال پیامک (اختیاری)</label>
-            <input
-              type="text"
-              dir="ltr"
-              value={smsSender}
-              onChange={(e) => setSmsSender(e.target.value)}
-              placeholder="مثلاً 10008663 یا 2000500666"
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
-            />
+            <label className="mb-1 block text-xs text-slate-300">
+              پنل پیامکی پشتیبان (اختیاری — ارسال خودکار در صورت خطای پنل اصلی)
+            </label>
+            <select
+              value={smsFallbackProvider}
+              onChange={(e) => setSmsFallbackProvider(e.target.value as SmsProviderId | '')}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+            >
+              <option value="">بدون پنل پشتیبان</option>
+              {SMS_PROVIDERS_LIST.filter((p) => p.id !== smsProvider).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label} {gameMaster.smsProviders?.[p.id]?.configured ? '(متصل)' : '(تنظیم‌نشده)'}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
+
+        {/* Provider Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+          {SMS_PROVIDERS_LIST.map((p) => {
+            const configured = Boolean(gameMaster.smsProviders?.[p.id]?.configured);
+            const selected = editingProvider === p.id;
+            const isPrimary = smsProvider === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setEditingProvider(p.id)}
+                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                  selected
+                    ? 'border-sky-400/60 bg-sky-500/15 text-sky-200'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    configured ? 'bg-emerald-400' : 'bg-slate-600'
+                  }`}
+                />
+                {p.label}
+                {isPrimary && (
+                  <span className="text-[10px] text-sky-300">اصلی</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Editing Panel Form */}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-medium text-white">
+                تنظیمات {SMS_PROVIDER_LABELS[editingProvider]}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-400">
+                {SMS_PROVIDERS_LIST.find((p) => p.id === editingProvider)?.hint}
+                {' · '}
+                کلیدها و رمزها برای امنیت بیشتر دوباره نمایش داده نمی‌شوند.
+              </p>
+            </div>
+            {editingStatus?.configured && editingStatus?.secretPreview && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onAction(
+                    { action: 'update_gamemaster', clearSmsSecret: editingProvider },
+                    `اطلاعات محرمانه ${SMS_PROVIDER_LABELS[editingProvider]} پاک شد.`
+                  )
+                }
+                className="rounded-lg border border-rose-500/30 px-3 py-1.5 text-[11px] text-rose-300 hover:bg-rose-950/30"
+              >
+                حذف کلید / رمز ذخیره‌شده
+              </button>
+            )}
+          </div>
+
+          {editingProvider === 'kavenegar' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  کلید API کاوه‌نگار{' '}
+                  {gameMaster.smsProviders?.kavenegar?.configured && (
+                    <span className="text-emerald-300">
+                      ({gameMaster.smsProviders.kavenegar.secretPreview})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  value={kvApiKey}
+                  onChange={(e) => setKvApiKey(e.target.value)}
+                  placeholder={
+                    gameMaster.smsProviders?.kavenegar?.configured
+                      ? 'برای تغییر، کلید جدید را وارد کنید'
+                      : 'کلید API دریافت‌شده از کاوه‌نگار'
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">سرشماره ارسال پیامک (اختیاری)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={kvSender}
+                  onChange={(e) => setKvSender(e.target.value)}
+                  placeholder="مثلاً 10008663 یا 2000500666"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {editingProvider === 'melipayamak' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">نام کاربری ملی‌پیامک</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={mpUsername}
+                  onChange={(e) => setMpUsername(e.target.value)}
+                  placeholder="نام کاربری پنل"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  رمز عبور یا API Key{' '}
+                  {gameMaster.smsProviders?.melipayamak?.configured && (
+                    <span className="text-emerald-300">
+                      ({gameMaster.smsProviders.melipayamak.secretPreview})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  value={mpPassword}
+                  onChange={(e) => setMpPassword(e.target.value)}
+                  placeholder={
+                    gameMaster.smsProviders?.melipayamak?.configured
+                      ? 'برای تغییر، مقدار جدید را وارد کنید'
+                      : 'رمز عبور / کلید وب‌سرویس'
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">سرشماره ارسال</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={mpSender}
+                  onChange={(e) => setMpSender(e.target.value)}
+                  placeholder="مثلاً 50004001..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {editingProvider === 'smsir' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  کلید x-api-key سامانه SMS.ir{' '}
+                  {gameMaster.smsProviders?.smsir?.configured && (
+                    <span className="text-emerald-300">
+                      ({gameMaster.smsProviders.smsir.secretPreview})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  value={irApiKey}
+                  onChange={(e) => setIrApiKey(e.target.value)}
+                  placeholder={
+                    gameMaster.smsProviders?.smsir?.configured
+                      ? 'برای تغییر، کلید جدید را وارد کنید'
+                      : 'کلید API از پنل SMS.ir'
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">شماره خط ارسال (Line Number)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={irLineNumber}
+                  onChange={(e) => setIrLineNumber(e.target.value)}
+                  placeholder="مثلاً 30007732900000"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {editingProvider === 'farazsms' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  کلید API فراز اس‌ام‌اس / IPPanel{' '}
+                  {gameMaster.smsProviders?.farazsms?.configured && (
+                    <span className="text-emerald-300">
+                      ({gameMaster.smsProviders.farazsms.secretPreview})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  value={fzApiKey}
+                  onChange={(e) => setFzApiKey(e.target.value)}
+                  placeholder={
+                    gameMaster.smsProviders?.farazsms?.configured
+                      ? 'برای تغییر، کلید جدید را وارد کنید'
+                      : 'کلید API از پنل IPPanel / فراز اس‌ام‌اس'
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">سرشماره ارسال (Sender)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={fzSender}
+                  onChange={(e) => setFzSender(e.target.value)}
+                  placeholder="مثلاً +983000505"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {editingProvider === 'custom' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="md:col-span-3">
+                <label className="mb-1 block text-xs text-slate-300">
+                  آدرس وب‌سرویس سفارشی (فقط HTTPS عمومی)
+                </label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={csEndpoint}
+                  onChange={(e) => setCsEndpoint(e.target.value)}
+                  placeholder="https://sms.example.ir/api/send"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  درخواست POST با بدنه JSON شامل <span dir="ltr" className="font-mono">{'{ to, message, sender }'}</span> و هدر اختیاری <span dir="ltr" className="font-mono">Authorization: Bearer ...</span> ارسال می‌شود.
+                </p>
+              </div>
+              <div className="md:col-span-2">
+                <label className="mb-1 block text-xs text-slate-300">
+                  توکن Bearer (اختیاری){' '}
+                  {gameMaster.smsProviders?.custom?.secretPreview && (
+                    <span className="text-emerald-300">
+                      ({gameMaster.smsProviders.custom.secretPreview})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="new-password"
+                  value={csApiKey}
+                  onChange={(e) => setCsApiKey(e.target.value)}
+                  placeholder={
+                    gameMaster.smsProviders?.custom?.secretPreview
+                      ? 'برای تغییر، توکن جدید را وارد کنید'
+                      : 'توکن احراز هویت وب‌سرویس'
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">سرشماره ارسال (اختیاری)</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={csSender}
+                  onChange={(e) => setCsSender(e.target.value)}
+                  placeholder="شماره فرستنده"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-left font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -665,8 +1015,10 @@ export function GameMasterTab({
               ) : (
                 logs.slice(0, 40).map((log) => (
                   <tr key={log.id} className="hover:bg-slate-900/50">
-                    <td className="px-4 py-3 text-slate-200">
-                      {log.channel === 'sms' ? 'پیامک · کاوه‌نگار' : 'ایمیل · SMTP'}
+                    <td className="px-4 py-3 text-slate-200 whitespace-nowrap">
+                      {log.channel === 'sms'
+                        ? `پیامک · ${SMS_PROVIDER_LABELS[log.provider as SmsProviderId] || log.provider}`
+                        : 'ایمیل · SMTP'}
                     </td>
                     <td className="px-4 py-3 text-slate-300 tabular-nums" dir="ltr">
                       {log.recipient}
@@ -675,7 +1027,7 @@ export function GameMasterTab({
                       <div className="font-medium text-white">{log.subject}</div>
                       <div className="mt-0.5 text-[11px] text-slate-400">{log.detail}</div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <span
                         className={
                           log.status === 'sent'
@@ -692,7 +1044,7 @@ export function GameMasterTab({
                           : 'ناموفق'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-400 tabular-nums">
+                    <td className="px-4 py-3 text-slate-400 tabular-nums whitespace-nowrap">
                       {formatJalaliDateTime(log.createdAt)}
                     </td>
                   </tr>

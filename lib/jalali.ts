@@ -168,3 +168,14 @@ export const FEEDBACK_STATUS_LABELS: Record<'new' | 'reviewed' | 'resolved', str
   reviewed: 'بررسی‌شده',
   resolved: 'رسیدگی شده',
 };
+
+export const SMS_PROVIDER_LABELS: Record<
+  'kavenegar' | 'melipayamak' | 'smsir' | 'farazsms' | 'custom',
+  string
+> = {
+  kavenegar: 'کاوه‌نگار',
+  melipayamak: 'ملی‌پیامک',
+  smsir: 'SMS.ir',
+  farazsms: 'فراز اس‌ام‌اس / IPPanel',
+  custom: 'وب‌سرویس سفارشی',
+};

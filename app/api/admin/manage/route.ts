@@ -13,12 +13,12 @@ import {
   sanitizeSingleLine,
   sanitizeText,
 } from '@/lib/security';
-import { formatJalaliDate, getTodayIsoDate } from '@/lib/jalali';
+import { SMS_PROVIDER_LABELS, formatJalaliDate, getTodayIsoDate } from '@/lib/jalali';
 import {
-  dispatchKavenegarSms,
+  SMS_PROVIDER_IDS,
+  dispatchSmsWithFallback,
   dispatchSmtpEmail,
   notifyGameMasterForBooking,
-  resolveKavenegarConfig,
   resolveSmtpConfig,
 } from '@/lib/notifications';
 import type {
@@ -26,6 +26,8 @@ import type {
   BookingStatus,
   FeedbackStatus,
   PaymentStatus,
+  SmsProviderId,
+  SmsProvidersConfig,
   Station,
   StationCategory,
   StationStatus,
@@ -236,9 +238,13 @@ export async function POST(req: NextRequest) {
           const name = sanitizeText(body.name, 100);
           const rawPhone = sanitizeText(body.phone, 32);
           const email = sanitizeText(body.email, 160);
-          const smsSender = sanitizeText(body.smsSender, 32);
+          const smsSenderInput = typeof body.smsSender === 'string' ? sanitizeSingleLine(body.smsSender, 32) : undefined;
           const kavenegarApiKeyInput = typeof body.kavenegarApiKey === 'string' ? body.kavenegarApiKey.trim() : '';
           const clearKavenegarKey = Boolean(body.clearKavenegarKey);
+          const clearSmsSecretRaw = sanitizeSingleLine(body.clearSmsSecret, 24) as SmsProviderId | '';
+
+          const smsProviderInput = sanitizeSingleLine(body.smsProvider, 24) as SmsProviderId | '';
+          const smsFallbackInput = sanitizeSingleLine(body.smsFallbackProvider, 24) as SmsProviderId | '';
 
           const smtpHostRaw = typeof body.smtpHost === 'string' ? body.smtpHost.trim() : undefined;
           const smtpPortRaw = body.smtpPort !== undefined ? Math.round(Number(body.smtpPort)) : undefined;
@@ -254,6 +260,12 @@ export async function POST(req: NextRequest) {
           if (email && !isValidEmail(email)) {
             return { error: 'ایمیل گیم‌مستر معتبر نیست.', status: 400 as const };
           }
+          if (smsProviderInput && !SMS_PROVIDER_IDS.includes(smsProviderInput)) {
+            return { error: 'پنل پیامکی انتخاب‌شده معتبر نیست.', status: 400 as const };
+          }
+          if (smsFallbackInput && !SMS_PROVIDER_IDS.includes(smsFallbackInput)) {
+            return { error: 'پنل پیامکی پشتیبان معتبر نیست.', status: 400 as const };
+          }
           if (smtpHostRaw && (!/^[a-zA-Z0-9.-]+$/.test(smtpHostRaw) || isBlockedHostname(smtpHostRaw))) {
             return { error: 'آدرس سرور SMTP معتبر نیست یا به شبکه داخلی اشاره می‌کند.', status: 400 as const };
           }
@@ -264,6 +276,134 @@ export async function POST(req: NextRequest) {
             return { error: 'آدرس ایمیل فرستنده (From) معتبر نیست.', status: 400 as const };
           }
 
+          const currentProviders: SmsProvidersConfig = {
+            kavenegar: { ...(db.gameMaster.smsProviders?.kavenegar || {}) },
+            melipayamak: { ...(db.gameMaster.smsProviders?.melipayamak || {}) },
+            smsir: { ...(db.gameMaster.smsProviders?.smsir || {}) },
+            farazsms: { ...(db.gameMaster.smsProviders?.farazsms || {}) },
+            custom: { ...(db.gameMaster.smsProviders?.custom || {}) },
+          };
+
+          // Sync legacy kavenegar key if previously only stored at root level
+          if (!currentProviders.kavenegar?.apiKey && db.gameMaster.kavenegarApiKey) {
+            currentProviders.kavenegar = {
+              ...currentProviders.kavenegar,
+              apiKey: db.gameMaster.kavenegarApiKey,
+            };
+          }
+          if (!currentProviders.kavenegar?.sender && db.gameMaster.smsSender) {
+            currentProviders.kavenegar = {
+              ...currentProviders.kavenegar,
+              sender: db.gameMaster.smsSender,
+            };
+          }
+
+          const incomingProviders =
+            body.smsProviders && typeof body.smsProviders === 'object'
+              ? (body.smsProviders as Record<string, Record<string, unknown> | undefined>)
+              : undefined;
+
+          if (incomingProviders) {
+            if (incomingProviders.kavenegar) {
+              const kv = incomingProviders.kavenegar;
+              const apiKey = typeof kv.apiKey === 'string' ? kv.apiKey.trim() : '';
+              const sender = typeof kv.sender === 'string' ? sanitizeSingleLine(kv.sender, 32) : undefined;
+              currentProviders.kavenegar = {
+                apiKey: apiKey ? apiKey.slice(0, 200) : currentProviders.kavenegar?.apiKey || '',
+                sender: sender !== undefined ? sender : currentProviders.kavenegar?.sender || '',
+              };
+            }
+
+            if (incomingProviders.melipayamak) {
+              const mp = incomingProviders.melipayamak;
+              const username = typeof mp.username === 'string' ? sanitizeSingleLine(mp.username, 120) : undefined;
+              const password = typeof mp.password === 'string' ? mp.password.trim() : '';
+              const sender = typeof mp.sender === 'string' ? sanitizeSingleLine(mp.sender, 32) : undefined;
+              currentProviders.melipayamak = {
+                username: username !== undefined ? username : currentProviders.melipayamak?.username || '',
+                password: password ? password.slice(0, 200) : currentProviders.melipayamak?.password || '',
+                sender: sender !== undefined ? sender : currentProviders.melipayamak?.sender || '',
+              };
+            }
+
+            if (incomingProviders.smsir) {
+              const ir = incomingProviders.smsir;
+              const apiKey = typeof ir.apiKey === 'string' ? ir.apiKey.trim() : '';
+              const lineNumber = typeof ir.lineNumber === 'string' ? sanitizeSingleLine(ir.lineNumber, 32) : undefined;
+              currentProviders.smsir = {
+                apiKey: apiKey ? apiKey.slice(0, 240) : currentProviders.smsir?.apiKey || '',
+                lineNumber: lineNumber !== undefined ? lineNumber : currentProviders.smsir?.lineNumber || '',
+              };
+            }
+
+            if (incomingProviders.farazsms) {
+              const fz = incomingProviders.farazsms;
+              const apiKey = typeof fz.apiKey === 'string' ? fz.apiKey.trim() : '';
+              const sender = typeof fz.sender === 'string' ? sanitizeSingleLine(fz.sender, 32) : undefined;
+              currentProviders.farazsms = {
+                apiKey: apiKey ? apiKey.slice(0, 240) : currentProviders.farazsms?.apiKey || '',
+                sender: sender !== undefined ? sender : currentProviders.farazsms?.sender || '',
+              };
+            }
+
+            if (incomingProviders.custom) {
+              const cs = incomingProviders.custom;
+              const endpointRaw = typeof cs.endpoint === 'string' ? cs.endpoint.trim() : undefined;
+              if (endpointRaw) {
+                if (!endpointRaw.startsWith('https://') || !isSafeExternalUrl(endpointRaw)) {
+                  return {
+                    error: 'آدرس وب‌سرویس سفارشی پیامک باید یک نشانی عمومی معتبر با پروتکل https:// باشد.',
+                    status: 400 as const,
+                  };
+                }
+              }
+              const apiKey = typeof cs.apiKey === 'string' ? cs.apiKey.trim() : '';
+              const sender = typeof cs.sender === 'string' ? sanitizeSingleLine(cs.sender, 32) : undefined;
+              currentProviders.custom = {
+                endpoint: endpointRaw !== undefined ? endpointRaw.slice(0, 300) : currentProviders.custom?.endpoint || '',
+                apiKey: apiKey ? apiKey.slice(0, 240) : currentProviders.custom?.apiKey || '',
+                sender: sender !== undefined ? sender : currentProviders.custom?.sender || '',
+              };
+            }
+          }
+
+          // Legacy root kavenegar overrides
+          if (kavenegarApiKeyInput) {
+            currentProviders.kavenegar = {
+              ...currentProviders.kavenegar,
+              apiKey: kavenegarApiKeyInput.slice(0, 200),
+            };
+          }
+          if (smsSenderInput !== undefined) {
+            currentProviders.kavenegar = {
+              ...currentProviders.kavenegar,
+              sender: smsSenderInput,
+            };
+          }
+
+          if (clearKavenegarKey || clearSmsSecretRaw === 'kavenegar') {
+            currentProviders.kavenegar = { ...currentProviders.kavenegar, apiKey: '' };
+          }
+          if (clearSmsSecretRaw === 'melipayamak') {
+            currentProviders.melipayamak = { ...currentProviders.melipayamak, password: '' };
+          }
+          if (clearSmsSecretRaw === 'smsir') {
+            currentProviders.smsir = { ...currentProviders.smsir, apiKey: '' };
+          }
+          if (clearSmsSecretRaw === 'farazsms') {
+            currentProviders.farazsms = { ...currentProviders.farazsms, apiKey: '' };
+          }
+          if (clearSmsSecretRaw === 'custom') {
+            currentProviders.custom = { ...currentProviders.custom, apiKey: '' };
+          }
+
+          const nextProvider: SmsProviderId = smsProviderInput || db.gameMaster.smsProvider || 'kavenegar';
+          const nextFallbackRaw: SmsProviderId | '' =
+            body.smsFallbackProvider !== undefined
+              ? smsFallbackInput
+              : db.gameMaster.smsFallbackProvider || '';
+          const nextFallback: SmsProviderId | '' = nextFallbackRaw === nextProvider ? '' : nextFallbackRaw;
+
           db.gameMaster = {
             ...db.gameMaster,
             name: name || db.gameMaster.name,
@@ -271,12 +411,11 @@ export async function POST(req: NextRequest) {
             email: email || db.gameMaster.email,
             smsEnabled: typeof body.smsEnabled === 'boolean' ? body.smsEnabled : db.gameMaster.smsEnabled,
             emailEnabled: typeof body.emailEnabled === 'boolean' ? body.emailEnabled : db.gameMaster.emailEnabled,
-            smsSender,
-            kavenegarApiKey: clearKavenegarKey
-              ? ''
-              : kavenegarApiKeyInput
-              ? kavenegarApiKeyInput.slice(0, 200)
-              : db.gameMaster.kavenegarApiKey,
+            smsProvider: nextProvider,
+            smsFallbackProvider: nextFallback,
+            smsSender: currentProviders.kavenegar?.sender || '',
+            kavenegarApiKey: currentProviders.kavenegar?.apiKey || '',
+            smsProviders: currentProviders,
             smtpHost: smtpHostRaw !== undefined ? smtpHostRaw.slice(0, 160) : db.gameMaster.smtpHost,
             smtpPort: smtpPortRaw !== undefined ? smtpPortRaw : db.gameMaster.smtpPort,
             smtpUser: smtpUserRaw !== undefined ? smtpUserRaw.slice(0, 160) : db.gameMaster.smtpUser,
@@ -288,24 +427,21 @@ export async function POST(req: NextRequest) {
               ? smtpPassInput.slice(0, 240)
               : db.gameMaster.smtpPass,
           };
-          return { ok: true, message: 'تنظیمات گیم‌مستر و اتصال پیامک/ایمیل با موفقیت ذخیره شد.' };
+          return { ok: true, message: 'تنظیمات گیم‌مستر و پنل‌های پیامک/ایمیل با موفقیت ذخیره شد.' };
         }
 
         case 'test_notification': {
           const logs = [];
-          const kavenegar = resolveKavenegarConfig(db.gameMaster);
           const smtp = resolveSmtpConfig(db.gameMaster);
 
           if (db.gameMaster.smsEnabled && db.gameMaster.phone) {
-            logs.push(
-              await dispatchKavenegarSms({
-                recipient: db.gameMaster.phone,
-                sender: kavenegar.sender,
-                apiKey: kavenegar.apiKey,
-                subject: 'تست اتصال پیامک گیم‌مستر',
-                message: 'پیام آزمایشی از پنل مدیریت bfit club: اتصال وب‌سرویس پیامک فعال است.',
-              })
-            );
+            const smsLogs = await dispatchSmsWithFallback({
+              gm: db.gameMaster,
+              recipient: db.gameMaster.phone,
+              subject: 'تست اتصال پیامک گیم‌مستر',
+              message: 'پیام آزمایشی از پنل مدیریت bfit club: اتصال وب‌سرویس پیامک فعال است.',
+            });
+            logs.push(...smsLogs);
           }
           if (db.gameMaster.emailEnabled && db.gameMaster.email) {
             logs.push(
@@ -328,12 +464,18 @@ export async function POST(req: NextRequest) {
           if (db.notificationLogs.length > 200) {
             db.notificationLogs = db.notificationLogs.slice(0, 200);
           }
-          const anyFailed = logs.some((l) => l.status === 'failed');
+          const smsResults = logs.filter((l) => l.channel === 'sms');
+          const smsDelivered = smsResults.some((l) => l.status === 'sent');
+          const emailFailed = logs.some((l) => l.channel === 'email' && l.status === 'failed');
+          const anyFailed = emailFailed || (smsResults.length > 0 && !smsDelivered && smsResults.some((l) => l.status === 'failed'));
           const summaryParts = logs.map((l) => {
-            const name = l.channel === 'sms' ? 'پیامک' : 'ایمیل';
-            if (l.status === 'sent') return `${name}: ارسال شد`;
-            if (l.status === 'simulated') return `${name}: تنظیم نشده (ثبت در لاگ)`;
-            return `${name}: ناموفق (${l.detail})`;
+            const label =
+              l.channel === 'sms'
+                ? `پیامک (${SMS_PROVIDER_LABELS[l.provider as SmsProviderId] || l.provider})`
+                : 'ایمیل';
+            if (l.status === 'sent') return `${label}: ارسال شد`;
+            if (l.status === 'simulated') return `${label}: تنظیم نشده`;
+            return `${label}: ناموفق (${l.detail})`;
           });
           return {
             ok: !anyFailed,
